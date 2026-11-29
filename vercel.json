@@ -8,7 +8,18 @@
     "backend": {
       "root": "backend/",
       "framework": "fastapi",
-      "entrypoint": "app.main:app"
+      "entrypoint": "app.main:app",
+      "bindings": [
+        { "type": "service", "service": "bot", "format": "url", "env": "TELEGRAM_BOT_URL" }
+      ]
+    },
+    "bot": {
+      "root": "telegram-bot/",
+      "framework": "hono",
+      "entrypoint": "src/server.ts",
+      "bindings": [
+        { "type": "service", "service": "backend", "format": "url", "env": "TELEGRAM_BACKEND_URL" }
+      ]
     }
   },
   "rewrites": [
@@ -21,8 +32,15 @@
       "destination": { "service": "backend" }
     },
     {
+      "source": "/bot/(.*)",
+      "destination": { "service": "bot" }
+    },
+    {
       "source": "/(.*)",
       "destination": { "service": "frontend" }
     }
+  ],
+  "crons": [
+    { "path": "/bot/dispatch", "schedule": "0 3 * * *" }
   ]
 }

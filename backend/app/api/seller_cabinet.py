@@ -8,8 +8,10 @@ from app.schemas.seller import SellerProfileUpdate, SellerRead
 from app.service.auth import SellerAccount
 from app.service.seller_order import SellerOrderService, get_seller_order_service
 from app.service.seller_store import SellerStoreService, get_seller_store_service
+from app.service.telegram import wake_bot_after_commit
 
-router = APIRouter(prefix="/seller", tags=["seller cabinet"])
+# Delivery status changes enqueue Telegram notifications.
+router = APIRouter(prefix="/seller", tags=["seller cabinet"], dependencies=[Depends(wake_bot_after_commit)])
 StoreServiceDep = Annotated[SellerStoreService, Depends(get_seller_store_service)]
 OrderServiceDep = Annotated[SellerOrderService, Depends(get_seller_order_service)]
 

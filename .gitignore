@@ -9,3 +9,6 @@ __pycache__/
 node_modules/
 dist/
 .cache/
+.vercel
+.env*
+!.env.example
