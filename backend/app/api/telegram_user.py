@@ -17,9 +17,10 @@ from app.schemas.telegram import (
     TelegramStatus,
 )
 from app.service.auth import AuthenticatedAccount
-from app.service.telegram import TelegramService, get_telegram_service
+from app.service.telegram import TelegramService, get_telegram_service, wake_bot_after_commit
 
-router = APIRouter(prefix="/telegram", tags=["telegram"])
+# Linking and unlinking enqueue confirmation messages.
+router = APIRouter(prefix="/telegram", tags=["telegram"], dependencies=[Depends(wake_bot_after_commit)])
 
 
 def require_marketplace_account(account: AuthenticatedAccount) -> CurrentAccount:

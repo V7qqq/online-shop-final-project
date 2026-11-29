@@ -39,6 +39,8 @@ class TelegramSettings:
     start_key: bytes
     bot_key: bytes
     service_token: str
+    # Base URL of a webhook-mode bot to wake after committing notifications, such as https://YOUR_DOMAIN on Vercel.
+    bot_url: str | None = None
 
     @classmethod
     def from_env(cls) -> "TelegramSettings | None":
@@ -54,4 +56,7 @@ class TelegramSettings:
             raise ValueError("Set two distinct 32-byte base64url Telegram encryption keys.")
         if not re.fullmatch(r"[A-Za-z0-9_-]{32,}", service_token):
             raise ValueError("Set a random TELEGRAM_SERVICE_TOKEN of at least 32 base64url characters.")
-        return cls(username, start_key, bot_key, service_token)
+        bot_url = os.getenv("TELEGRAM_BOT_URL", "").strip().rstrip("/") or None
+        if bot_url and not re.fullmatch(r"https?://[^\s/?#]+(/[^\s?#]*)?", bot_url):
+            raise ValueError("Set TELEGRAM_BOT_URL to the bot's http(s) base URL.")
+        return cls(username, start_key, bot_key, service_token, bot_url)
