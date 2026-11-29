@@ -39,7 +39,7 @@ class TelegramSettings:
     start_key: bytes
     bot_key: bytes
     service_token: str
-    # Webhook-mode bot to wake after committing notifications. Vercel injects it through a service binding.
+    # Base URL of a webhook-mode bot to wake after committing notifications, such as https://YOUR_DOMAIN on Vercel.
     bot_url: str | None = None
 
     @classmethod

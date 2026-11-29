@@ -36,7 +36,7 @@ front/
     helpers.js    Product visuals and translated statuses
     index.css     Shared styles
   package.json, package-lock.json, vite.config.js, Dockerfile
-telegram-bot/    Standalone TypeScript bot, package files, tests, and Dockerfile
+telegram-bot/    TypeScript bot: polling (index.ts) and Vercel webhook (server.ts) runtimes
 compose.yaml, .env.example, README.md
 .github/          CI and dependency updates
 ```
@@ -150,12 +150,17 @@ foreign key. Unlinking stops future order notifications but preserves queued job
 including the unlink confirmation. Delivery and retries stay ordered per chat ID,
 even if that chat is later linked again.
 The bot holds the Telegram API token and communicates with FastAPI over HTTP.
+Docker runs the bot with long polling. On Vercel the `bot` service is a Hono
+webhook at `/bot/webhook`; routers whose services queue notifications declare
+`wake_bot_after_commit`, which calls `TELEGRAM_BOT_URL/bot/dispatch` after a
+successful request. The bot reaches FastAPI through a service binding (Vercel
+rejects circular bindings). Claim returns null only when no job is deliverable.
 
 Use relative `/api/...` URLs. Vite strips `/api` and proxies to `API_PROXY_TARGET`
 (default `http://localhost:8000`, Compose `http://api:8000`). The server listens
 on `0.0.0.0:5173` with a strict port; `USE_POLLING=true` helps Docker file watching.
-Vercel Services routes `/api` and its descendants to FastAPI using the root
-`vercel.json`. On Vercel the backend uses the `/api` root path, while Compose
+Vercel Services routes `/api` and its descendants to FastAPI and `/bot/*` to the
+bot using the root `vercel.json`. On Vercel the backend uses the `/api` root path, while Compose
 uses the unprefixed backend paths behind Vite's local proxy.
 Preserve npm and the lockfile; rebuild images after dependency changes.
 

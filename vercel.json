@@ -8,10 +8,7 @@
     "backend": {
       "root": "backend/",
       "framework": "fastapi",
-      "entrypoint": "app.main:app",
-      "bindings": [
-        { "type": "service", "service": "bot", "format": "url", "env": "TELEGRAM_BOT_URL" }
-      ]
+      "entrypoint": "app.main:app"
     },
     "bot": {
       "root": "telegram-bot/",

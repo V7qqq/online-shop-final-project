@@ -54,9 +54,10 @@ passes database/Redis URLs, JWT secret, and administrator settings to the API.
 ## Deploy on Vercel
 
 Import the repository with root directory `./` and application preset **Services**.
-The root `vercel.json` sends `/api` and `/api/*` to FastAPI and serves the Vite
-site on the same domain. Keep **Automatically expose System Environment Variables**
-enabled so the backend receives `VERCEL=1` and uses `/api` as its root path.
+The root `vercel.json` deploys three services on one domain: `/api` and `/api/*`
+go to FastAPI, `/bot/*` goes to the Telegram bot, and everything else serves the
+Vite site. Keep **Automatically expose System Environment Variables** enabled so
+the backend receives `VERCEL=1` and uses `/api` as its root path.
 
 Set these project environment variables before deploying. Use separate
 databases and secrets for production and preview deployments.
@@ -66,10 +67,13 @@ databases and secrets for production and preview deployments.
 | `DATABASE_URL` | PostgreSQL connection URI reachable from Vercel, for example `postgresql://USER:PASSWORD@HOST/DB?ssl=require`. |
 | `REDIS_URL` | Redis connection URI reachable from Vercel. Use `rediss://` when your provider requires TLS. |
 | `JWT_SECRET` | A unique, randomly generated signing secret. |
-| `ADMIN_EMAIL` and `ADMIN_PASSWORD` | Optional credentials for creating an administrator on first startup. |
+| `ADMIN_EMAIL` and `ADMIN_PASSWORD` | Optional credentials for creating an administrator on first startup. Use a strong password, not the development default. |
+
+Telegram notifications need the variables from the next section as well.
 
 After deployment, open `/` for the storefront, `/api/docs` for Swagger, and
-`/api/health` to check PostgreSQL and Redis connectivity.
+`/api/health` to check PostgreSQL and Redis connectivity. `/bot/health` answers
+when the bot service is deployed.
 
 ## Telegram notifications
 
@@ -89,12 +93,36 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 | `TELEGRAM_BOT_KEY` | FastAPI and bot | Shared encryption key for private-chat redemption requests. |
 | `TELEGRAM_SERVICE_TOKEN` | FastAPI and bot | Shared bearer credential for bot-only API requests. |
 | `TELEGRAM_BOT_TOKEN` | Bot | Bot API token from BotFather. |
-| `TELEGRAM_BACKEND_URL` | Bot | FastAPI base URL. Compose sets `http://api:8000`. For Vercel use `https://YOUR_DOMAIN/api`. |
+| `TELEGRAM_BACKEND_URL` | Bot | FastAPI base URL. Compose sets `http://api:8000`. On Vercel a service binding injects it; do not set it. |
+| `TELEGRAM_BOT_URL` | FastAPI | Webhook-mode bot base URL that FastAPI wakes after queuing messages. On Vercel use the production domain, `https://YOUR_DOMAIN`. Leave it unset for the polling bot. |
+| `CRON_SECRET` | Bot (Vercel only) | Optional random value. Vercel Cron sends it to `/bot/dispatch` once a day to retry stalled deliveries. |
 
-Start the stack with `docker compose --profile telegram up --build`. For Vercel,
-deploy the `telegram-bot/` Docker image as one always-on replica and configure
-its environment separately. The bot uses outbound HTTPS and needs no inbound
-port. FastAPI creates the Telegram tables on startup in the existing database.
+The bot has two runtimes that share the same code and FastAPI endpoints:
+
+- **Docker and Compose** use long polling. Start the stack with
+  `docker compose --profile telegram up --build`. The bot needs no inbound port.
+- **Vercel** cannot keep a polling process running, so the `bot` service uses a
+  webhook. Telegram posts updates to `/bot/webhook`. After FastAPI commits an order
+  change or link confirmation that queues messages, it calls
+  `TELEGRAM_BOT_URL/bot/dispatch` with the service token. The bot replies right
+  away and delivers the queue in the background, waiting for short retries within
+  one function run. It reaches FastAPI through a private service binding. Longer
+  retries wait for the next dispatch or the daily cron.
+
+On Vercel, add the Telegram variables to the project, deploy, then register the
+webhook once from `telegram-bot/` with the same `TELEGRAM_BOT_TOKEN` and
+`TELEGRAM_BOT_KEY` in your shell:
+
+```sh
+npm ci
+npm run webhook -- https://YOUR_DOMAIN/bot/webhook
+```
+
+Use the production domain: preview deployments are behind Vercel Authentication
+and Telegram cannot reach them. The webhook secret is derived from
+`TELEGRAM_BOT_KEY`, so register again after changing that key. A bot with a webhook
+cannot be polled; use a separate bot for local Compose. FastAPI creates the
+Telegram tables on startup in the existing database.
 
 From a customer or seller profile, choose **Подключить Telegram**, open the bot
 and press **Start**, then enter its confirmation code in the same website
@@ -257,6 +285,9 @@ there are no migrations at this stage.
 `telegram_notifications` now stores a `BigInteger` `chat_id` snapshot instead of
 the `link_id` foreign key. Existing tables require recreation before running
 this version; startup does not convert the old notification schema.
+
+Running the bot on Vercel adds no tables or columns. A database that already
+matches this version needs no changes.
 
 For a fresh local stack, the following deletes **all PostgreSQL and Redis data**,
 including existing accounts and orders:
