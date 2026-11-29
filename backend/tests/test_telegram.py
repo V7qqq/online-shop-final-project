@@ -2,7 +2,8 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Barrier
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Barrier, Thread
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
@@ -311,3 +312,82 @@ def test_bot_can_reclaim_a_job_and_stale_results_cannot_ack_it(telegram_api, mon
     assert next_job["notification_id"] != new_job["notification_id"]
     _report(api, next_job)
     assert _claim(api) is None
+
+
+def test_claim_skips_jobs_that_ran_out_of_attempts(telegram_api, monkeypatch):
+    from app.repository import telegram
+
+    api = telegram_api
+    buyer = register_customer(api)
+    seller = register_seller(api)
+    _link(api, seller, 10001)
+    product = add_product(seller)
+    order_ids = []
+    for _ in range(2):
+        assert buyer.post("/customer/cart/items", json={"product_id": product["product_id"]}).status_code == 200
+        order_ids.append(buyer.post("/customer/orders").json()["order_id"])
+
+    monkeypatch.setattr(telegram, "MAX_ATTEMPTS", 1)
+    monkeypatch.setattr(telegram, "LEASE_SECONDS", 0)
+    abandoned = _claim(api)  # Its lease expires at once, leaving no attempts.
+    monkeypatch.setattr(telegram, "LEASE_SECONDS", 90)
+    assert abandoned["order_id"] == order_ids[0]
+    job = _claim(api)
+    assert (job["event"], job["order_id"]) == ("seller_new_order", order_ids[1])
+    _report(api, abandoned)  # The stale lease cannot change the finished job.
+    _report(api, job)
+    assert _claim(api) is None
+
+
+@pytest.fixture
+def webhook_bot(monkeypatch):
+    """A stand-in for the Vercel bot service that records FastAPI wake-up calls."""
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            calls.append((self.path, self.headers.get("Authorization")))
+            self.send_response(202)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("TELEGRAM_BOT_URL", f"http://127.0.0.1:{server.server_port}/")
+    yield calls, server
+    server.shutdown()
+    server.server_close()
+
+
+def test_committed_notifications_wake_a_webhook_bot(webhook_bot, telegram_api):
+    calls, server = webhook_bot
+    api = telegram_api
+    wake = ("/bot/dispatch", BOT_AUTH["Authorization"])
+    buyer = register_customer(api)
+    seller = register_seller(api)
+    _link(api, seller, 10001)
+    assert calls == [wake]  # The link confirmation message.
+    product = add_product(seller)
+    assert buyer.post("/customer/cart/items", json={"product_id": product["product_id"]}).status_code == 200
+    assert buyer.post("/customer/orders", json={"payment_status": "paid"}).status_code == 400
+    assert buyer.get("/customer/cart").status_code == 200
+    assert calls == [wake]  # Rolled-back checkouts and reads do not wake the bot.
+
+    order_id = buyer.post("/customer/orders").json()["order_id"]
+    assert calls == [wake, wake]
+    assert seller.patch(f"/seller/orders/{order_id}/status", json={"order_status": "shipped"}).status_code == 200
+    assert calls == [wake, wake]  # The buyer has no Telegram link, so nothing was queued.
+
+    server.shutdown()
+    server.server_close()
+    assert buyer.post("/customer/cart/items", json={"product_id": product["product_id"]}).status_code == 200
+    placed = buyer.post("/customer/orders")
+    assert placed.status_code == 201, placed.text  # An unreachable bot never fails the order.
+    for expected in (order_id, placed.json()["order_id"]):
+        job = _claim(api)
+        assert (job["event"], job["order_id"]) == ("seller_new_order", expected)
+        _report(api, job)
+

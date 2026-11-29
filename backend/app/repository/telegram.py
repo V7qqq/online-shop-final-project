@@ -18,6 +18,8 @@ from app.schemas.telegram import TelegramDeliveryResult
 
 LEASE_SECONDS = 90
 MAX_ATTEMPTS = 8
+# Session.info key marking that this session added notification jobs (see service.telegram.wake_bot_after_commit).
+OUTBOX_KEY = "telegram_outbox"
 
 
 class TelegramRepository:
@@ -56,11 +58,14 @@ class TelegramRepository:
             select(TelegramLink.chat_id).join(Account).where(recipient)
             .order_by(TelegramLink.link_id).with_for_update(read=True, key_share=True, of=TelegramLink)
         )
-        self.db.add_all([
+        notifications = [
             TelegramNotification(chat_id=chat_id, order_id=order_id, event=event, available_at=now)
             for chat_id in chat_ids
-        ])
+        ]
+        self.db.add_all(notifications)
         await self.db.flush()
+        if notifications:
+            self.db.info[OUTBOX_KEY] = True
 
     async def claim(self, now: datetime) -> TelegramNotification | None:
         earlier = aliased(TelegramNotification)
@@ -77,14 +82,17 @@ class TelegramRepository:
             ).order_by(TelegramNotification.notification_id).limit(1)
             .with_for_update(of=TelegramNotification, skip_locked=True)
         )
-        job = await self.db.scalar(statement)
-        if job is None:
-            return None
-        if job.attempts >= MAX_ATTEMPTS:
+        while True:
+            job = await self.db.scalar(statement)
+            if job is None:
+                return None
+            if job.attempts < MAX_ATTEMPTS:
+                break
+            # Give up on this job and keep looking, so None always means nothing is deliverable now.
             job.finished_at = now
             job.outcome = "failed"
             job.lease_id = None
-            return None
+            await self.db.flush()
         job.lease_id = uuid4()
         job.available_at = now + timedelta(seconds=LEASE_SECONDS)
         job.attempts += 1

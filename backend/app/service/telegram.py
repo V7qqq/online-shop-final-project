@@ -1,3 +1,7 @@
+import asyncio
+import logging
+import urllib.request
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from hashlib import sha256
 from hmac import compare_digest
@@ -8,17 +12,23 @@ from cryptography.exceptions import InvalidTag
 from fastapi import Depends, Request
 from pydantic import BaseModel, ValidationError
 from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import get_db
 from app.core.telegram import BOT_CONTEXT, START_CONTEXT, TelegramSettings, encode_urlsafe, seal, unseal
 from app.exceptions import BusinessRuleViolation, PermissionDenied, RecordConflict, RecordNotFound
 from app.repository.account import AccountRepository, get_account_repository
-from app.repository.telegram import TelegramRepository, get_telegram_repository
+from app.repository.telegram import OUTBOX_KEY, TelegramRepository, get_telegram_repository
 from app.schemas.auth import CurrentAccount
 from app.schemas.telegram import TelegramChatUpdate, TelegramDeliveryResult, TelegramJob, TelegramStatus
 
 LINK_TTL = 300
 KEY_PREFIX = "mint-market:telegram:v1:"
 EXPIRED_LINK = "Telegram link expired or was already used. Generate a new link from your profile."
+# The bot answers a wake-up immediately and delivers the jobs in the background.
+WAKE_TIMEOUT = 5
+
+logger = logging.getLogger(__name__)
 
 
 class LinkAttempt(BaseModel):
@@ -175,3 +185,33 @@ def get_telegram_service(
     accounts: Annotated[AccountRepository, Depends(get_account_repository)],
 ) -> TelegramService:
     return TelegramService(links, accounts, request.app.state.redis, request.app.state.telegram)
+
+
+def _post_dispatch(url: str, token: str) -> None:
+    request = urllib.request.Request(url, data=b"", method="POST", headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(request, timeout=WAKE_TIMEOUT) as response:
+        response.read()
+
+
+async def wake_bot(settings: TelegramSettings) -> None:
+    """Ask a webhook-mode bot to deliver queued notifications. Jobs stay queued if this fails."""
+    if not settings.bot_url:
+        return  # A long-polling bot claims jobs on its own.
+    try:
+        await asyncio.to_thread(_post_dispatch, f"{settings.bot_url}/bot/dispatch", settings.service_token)
+    except Exception:  # The order change is already committed; a failed wake-up must not fail the request.
+        logger.warning("Could not wake the Telegram bot; queued notifications wait for its next dispatch.")
+
+
+async def wake_bot_after_commit(
+    request: Request, db: Annotated[AsyncSession, Depends(get_db)],
+) -> AsyncIterator[None]:
+    """Wake the bot once the endpoint has committed new notification jobs.
+
+    Code after the yield runs only when the endpoint returned normally, so its transaction committed;
+    an exception propagates through the yield, and the rolled-back jobs never trigger a wake-up.
+    """
+    yield
+    settings: TelegramSettings | None = request.app.state.telegram
+    if db.info.pop(OUTBOX_KEY, False) and settings is not None:
+        await wake_bot(settings)

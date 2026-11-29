@@ -9,8 +9,10 @@ from app.service.auth import CustomerAccount
 from app.service.cart import CartService, get_cart_service
 from app.service.customer_order import CustomerOrderService, get_customer_order_service
 from app.service.customer_profile import CustomerProfileService, get_customer_profile_service
+from app.service.telegram import wake_bot_after_commit
 
-router = APIRouter(prefix="/customer", tags=["customer cabinet"])
+# Checkout, payment and cancellation enqueue Telegram notifications.
+router = APIRouter(prefix="/customer", tags=["customer cabinet"], dependencies=[Depends(wake_bot_after_commit)])
 ProfileServiceDep = Annotated[CustomerProfileService, Depends(get_customer_profile_service)]
 CartServiceDep = Annotated[CartService, Depends(get_cart_service)]
 OrderServiceDep = Annotated[CustomerOrderService, Depends(get_customer_order_service)]
