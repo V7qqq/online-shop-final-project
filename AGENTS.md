@@ -187,8 +187,11 @@ the fixture drops all tables before each test. Without it, database tests skip.
 
 Frontend checks: `npm ci`, then `npm run build`; `npm run dev` starts development.
 Local Node must be 20.19+ or 22.12+. Use `npm.cmd` on PowerShell when needed.
-Bot checks run `npm ci` and `npm test` from `telegram-bot/`. Set `TEST_REDIS_URL`
-alongside `TEST_DATABASE_URL` to run the Telegram integration tests.
+Bot checks run `npm ci` and `npm test` from `telegram-bot/`. The bot has no
+`build` or `start` scripts on purpose: Vercel would deploy their compiled output
+instead of `src/server.ts`. Use `npm run compile` and `npm run poll` locally.
+Set `TEST_REDIS_URL` alongside `TEST_DATABASE_URL` to run the Telegram
+integration tests.
 CI runs Ruff, PostgreSQL and Redis tests, frontend build, bot checks, and Docker image builds.
 
 Before changing a resource, read its corresponding layers and tests. Keep changes
